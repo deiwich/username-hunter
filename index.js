@@ -3,8 +3,12 @@ require("dotenv").config();
 const { Telegraf, Markup } = require("telegraf");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { generate } = require("./generator");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
+const API_ID = Number(process.env.API_ID);
+const API_HASH = process.env.API_HASH;
+
 if (!BOT_TOKEN) {
   console.error("BOT_TOKEN is missing. Copy .env.example to .env and set BOT_TOKEN.");
   process.exit(1);
@@ -28,6 +32,7 @@ const STYLES = {
 };
 
 let favorites = {};
+let resolverClient = null;
 
 async function loadFavorites() {
   await fs.mkdir(DATA_DIR, { recursive: true });
@@ -58,6 +63,66 @@ function userFavorites(userId) {
   return favorites[userId];
 }
 
+async function initResolver() {
+  if (!Number.isInteger(API_ID) || API_ID <= 0 || !API_HASH) {
+    console.log("MTProto lookup disabled: set API_ID and API_HASH to enable it.");
+    return;
+  }
+
+  try {
+    const { TelegramClient } = await import("@mtcute/node");
+    resolverClient = new TelegramClient({
+      apiId: API_ID,
+      apiHash: API_HASH,
+      storage: path.join(DATA_DIR, "mtcute-session"),
+      disableUpdates: true
+    });
+    await resolverClient.start({ botToken: BOT_TOKEN });
+    console.log("MTProto username lookup is ready.");
+  } catch (error) {
+    resolverClient = null;
+    console.error("MTProto lookup could not start:", error.message);
+  }
+}
+
+function rpcErrorText(error) {
+  return String(error?.errorMessage || error?.message || error || "").toUpperCase();
+}
+
+async function checkUsername(username) {
+  if (!resolverClient) return { status: "unknown", label: "не удалось проверить" };
+
+  try {
+    const result = await resolverClient.call({
+      _: "contacts.resolveUsername",
+      username
+    });
+
+    if (result?._ === "rpc_error") {
+      const errorText = rpcErrorText(result);
+      if (errorText.includes("USERNAME_NOT_OCCUPIED")) {
+        return { status: "unoccupied", label: "не занят · возможно свободен" };
+      }
+      if (errorText.includes("USERNAME_INVALID")) {
+        return { status: "invalid", label: "недопустимое имя" };
+      }
+      return { status: "unknown", label: "не удалось проверить" };
+    }
+
+    return { status: "occupied", label: "занят" };
+  } catch (error) {
+    const errorText = rpcErrorText(error);
+    if (errorText.includes("USERNAME_NOT_OCCUPIED")) {
+      return { status: "unoccupied", label: "не занят · возможно свободен" };
+    }
+    if (errorText.includes("USERNAME_INVALID")) {
+      return { status: "invalid", label: "недопустимое имя" };
+    }
+    console.warn("Username check failed:", username, error.message);
+    return { status: "unknown", label: "не удалось проверить" };
+  }
+}
+
 function mainKeyboard() {
   return Markup.inlineKeyboard([
     [Markup.button.callback("🔍 Поиск", "menu_search"), Markup.button.callback("✨ Генератор", "menu_generate")],
@@ -84,55 +149,6 @@ function styleKeyboard() {
   ]);
 }
 
-function cleanSeed(value) {
-  return String(value || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, "")
-    .replace(/_+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 18);
-}
-
-function normalizeUsername(value) {
-  return value.replace(/^@/, "").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
-}
-
-function validLength(value) {
-  return value.length >= 5 && value.length <= 32;
-}
-
-function uniqueUsernames(items) {
-  return [...new Set(items.map(normalizeUsername).filter(validLength))];
-}
-
-function generate(seed, style) {
-  const word = cleanSeed(seed);
-  if (!word) return [];
-  const short = [
-    word, word + "hq", "its" + word, "the" + word, word + "io",
-    word + "x", "hey" + word, word + "hub", word + "lab"
-  ];
-  const aesthetic = [
-    "soft" + word, word + "diary", word + "dream", "moon" + word,
-    word + "cloud", word + "aura", word + "glow", "only" + word,
-    word + "verse", word + "world"
-  ];
-  const rare = [
-    "neo" + word, word + "nova", "void" + word, word + "zenith",
-    "ultra" + word, word + "orbit", "meta" + word, word + "echo",
-    "vanta" + word, word + "nexus"
-  ];
-
-  let pool;
-  if (style === "short") pool = short;
-  else if (style === "aesthetic") pool = aesthetic;
-  else if (style === "rare") pool = rare;
-  else pool = [...short, ...aesthetic, ...rare];
-
-  // Keep the original keyword-based ideas, but never claim they are available.
-  return uniqueUsernames(pool).slice(0, 12);
-}
-
 function resultKeyboard(names) {
   const rows = names.map((name) => [
     Markup.button.callback("⭐ " + name, "favorite_add:" + name)
@@ -146,7 +162,7 @@ async function safeEdit(ctx, text, extra = {}) {
   try {
     await ctx.editMessageText(text, extra);
   } catch (error) {
-    if (!String(error.description || error.message).includes("message is not modified")) {
+    if (!String(error.description || error.message).toLowerCase().includes("message is not modified")) {
       await ctx.reply(text, extra);
     }
   }
@@ -155,7 +171,7 @@ async function safeEdit(ctx, text, extra = {}) {
 bot.start(async (ctx) => {
   sessions.set(ctx.from.id, {});
   await ctx.reply(
-    "👋 Добро пожаловать в Username Hunter!\n\nГенерируй идеи username для аккаунтов, каналов и ботов, сохраняй понравившиеся варианты.",
+    "👋 Добро пожаловать в Username Hunter!\n\nГенерируй идеи username для аккаунтов, каналов и ботов. Проверяй их, сохраняй понравившиеся варианты.",
     mainKeyboard()
   );
 });
@@ -171,7 +187,7 @@ bot.action("menu_home", async (ctx) => {
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();
   sessions.set(ctx.from.id, { mode: "search" });
-  await safeEdit(ctx, "🔍 Поиск идей\n\nСначала выбери, для чего нужен username:", categoryKeyboard());
+  await safeEdit(ctx, "🔍 Поиск username\n\nВыбери тип username:", categoryKeyboard());
 });
 
 bot.action("menu_generate", async (ctx) => {
@@ -191,7 +207,7 @@ bot.action(/^cat_(account|channel|bot)$/, async (ctx) => {
   session.category = ctx.match[1];
   session.mode = session.mode || "generate";
   sessions.set(ctx.from.id, session);
-  await safeEdit(ctx, "Категория: " + CATEGORIES[session.category] + "\n\nВыбери стиль генерации:", styleKeyboard());
+  await safeEdit(ctx, "Категория: " + CATEGORIES[session.category] + "\n\nВыбери стиль:", styleKeyboard());
 });
 
 bot.action("menu_styles", async (ctx) => {
@@ -208,18 +224,19 @@ bot.action(/^style_(short|aesthetic|rare|all)$/, async (ctx) => {
   await safeEdit(
     ctx,
     "Стиль: " + STYLES[session.style] + "\nКатегория: " + CATEGORIES[session.category || "account"] +
-    "\n\nТеперь отправь слово или тему, на основе которой придумать username.\nНапример: star, music, fox, luna."
+    "\n\nОтправь слово или тему для username.\nНапример: star, music, fox или звезда."
   );
 });
 
 bot.action(/^favorite_add:([a-z0-9_]{5,32})$/, async (ctx) => {
   const name = ctx.match[1];
   const list = userFavorites(String(ctx.from.id));
-  if (!list.includes(name)) {
+  const exists = list.includes(name);
+  if (!exists) {
     list.push(name);
     await saveFavorites();
   }
-  await ctx.answerCbQuery(list.includes(name) ? "Сохранено в избранное ⭐" : "Готово");
+  await ctx.answerCbQuery(exists ? "Уже в избранном ⭐" : "Сохранено в избранное ⭐");
 });
 
 bot.action("menu_favorites", async (ctx) => {
@@ -234,7 +251,7 @@ bot.action("menu_favorites", async (ctx) => {
     Markup.button.callback("✖️", "favorite_remove:" + name)
   ]);
   rows.push([Markup.button.callback("⬅️ В меню", "menu_home")]);
-  await safeEdit(ctx, "⭐ Твоё избранное:\n\nНажми на username, чтобы открыть его в Telegram. Доступность не гарантируется.", Markup.inlineKeyboard(rows));
+  await safeEdit(ctx, "⭐ Твоё избранное:\n\nНажми на username, чтобы открыть его в Telegram.", Markup.inlineKeyboard(rows));
 });
 
 bot.action(/^favorite_remove:([a-z0-9_]{5,32})$/, async (ctx) => {
@@ -259,7 +276,7 @@ bot.action("menu_help", async (ctx) => {
   await ctx.answerCbQuery();
   await safeEdit(
     ctx,
-    "ℹ️ Как пользоваться\n\n1. Нажми «Генератор».\n2. Выбери тип: аккаунт, канал или бот.\n3. Выбери стиль: SHORT, AESTHETIC, RARE или ALL.\n4. Отправь ключевое слово.\n5. Нажимай ⭐ рядом с вариантом, чтобы сохранить его.\n\nВажно: бот генерирует идеи, но не может достоверно проверить занятость username для всех типов. Проверяй и регистрируй имя непосредственно в Telegram.",
+    "ℹ️ Как пользоваться\n\n1. Нажми «Поиск» или «Генератор».\n2. Выбери тип: аккаунт, канал или бот.\n3. Выбери стиль.\n4. Отправь ключевое слово.\n5. Бот покажет варианты и, если MTProto настроен, предварительно проверит занятость.\n6. Нажимай ⭐, чтобы сохранить понравившиеся имена.\n\nВажно: «не занят» не гарантирует, что имя можно закрепить. Финально проверяй его в Telegram.",
     mainKeyboard()
   );
 });
@@ -277,7 +294,8 @@ bot.on("text", async (ctx) => {
     return;
   }
 
-  const names = generate(seed, session.style || "all");
+  const category = session.category || "account";
+  const names = generate(seed, session.style || "all", category);
   if (!names.length) {
     await ctx.reply("Не получилось составить username из этого слова. Попробуй другое.");
     return;
@@ -285,13 +303,35 @@ bot.on("text", async (ctx) => {
 
   session.mode = "done";
   sessions.set(ctx.from.id, session);
-  const list = names.map((name, index) => (index + 1) + ". @" + name).join("\n");
-  await ctx.reply(
-    "✨ Варианты для " + CATEGORIES[session.category || "account"] +
-    " · " + STYLES[session.style || "all"] + "\n\n" + list +
-    "\n\n⚠️ Это идеи, а не подтверждение свободного username. Проверяй доступность в самом Telegram.",
-    resultKeyboard(names)
+
+  const statusMessage = await ctx.reply("⏳ Подготавливаю варианты и проверяю занятость...");
+  const checked = [];
+  for (const name of names) {
+    checked.push({ name, result: await checkUsername(name) });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+
+  const lines = checked.map(({ name, result }, index) =>
+    (index + 1) + ". @" + name + " — " + result.label
   );
+  const summary = resolverClient
+    ? "\n\nПроверка выполнена через Telegram. «Не занят» означает, что Telegram не нашёл публичный username, но не гарантирует возможность его назначения."
+    : "\n\nПроверка отключена. Добавь API_ID и API_HASH в секреты хостинга, чтобы включить MTProto.";
+  const message = "✨ Варианты для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
+    "\n\n" + lines.join("\n") + summary;
+
+  try {
+    await ctx.telegram.editMessageText(
+      ctx.chat.id,
+      statusMessage.message_id,
+      undefined,
+      message,
+      resultKeyboard(names)
+    );
+  } catch (error) {
+    console.error("Could not update results message:", error.message);
+    await ctx.reply(message, resultKeyboard(names));
+  }
 });
 
 bot.catch((error, ctx) => {
@@ -299,13 +339,31 @@ bot.catch((error, ctx) => {
   if (ctx) ctx.reply("Произошла ошибка. Попробуй ещё раз через меню.").catch(() => {});
 });
 
-loadFavorites()
-  .then(() => bot.launch())
-  .then(() => console.log("Username Hunter bot started"))
-  .catch((error) => {
-    console.error("Startup failed:", error);
-    process.exit(1);
-  });
+async function shutdown(signal) {
+  try {
+    bot.stop(signal);
+  } catch {}
+  if (resolverClient) {
+    try {
+      await resolverClient.close();
+    } catch (error) {
+      console.error("MTProto shutdown error:", error.message);
+    }
+  }
+  process.exit(0);
+}
 
-process.once("SIGINT", () => bot.stop("SIGINT"));
-process.once("SIGTERM", () => bot.stop("SIGTERM"));
+async function main() {
+  await loadFavorites();
+  await initResolver();
+  await bot.launch();
+  console.log("Username Hunter bot started.");
+}
+
+main().catch((error) => {
+  console.error("Startup failed:", error);
+  process.exit(1);
+});
+
+process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => shutdown("SIGTERM"));

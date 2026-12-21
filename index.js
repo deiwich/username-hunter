@@ -315,13 +315,28 @@ bot.on("text", async (ctx) => {
       checked.push({ name, result: await checkUsername(name) });
       await new Promise((resolve) => setTimeout(resolve, 350));
     }
-    lines = checked.map(({ name, result }, index) =>
-      (index + 1) + ". @" + name + " — " + result.label
-    );
-    summary = resolverClient
-      ? "\n\n«Не занят» означает, что Telegram не нашёл публичный username. Это не гарантия, что его разрешат закрепить: возможны резервы и collectible usernames."
-      : "\n\nПроверка недоступна: добавь API_ID и API_HASH в секреты хостинга, чтобы включить MTProto.";
-    const message = "🔍 Результаты поиска для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
+
+    // Show only usernames Telegram reports as not occupied.
+    const available = checked
+      .filter(({ result }) => result.status === "unoccupied")
+      .map(({ name }) => name);
+
+    if (!available.length) {
+      const message = resolverClient
+        ? "🔍 Не удалось найти свободные username среди этих вариантов. Попробуй другое слово или стиль."
+        : "🔍 Не удалось проверить username: проверка Telegram сейчас недоступна. Попробуй позже.";
+      await ctx.telegram.editMessageText(
+        ctx.chat.id,
+        statusMessage.message_id,
+        undefined,
+        message
+      );
+      return;
+    }
+
+    lines = available.map((name, index) => (index + 1) + ". @" + name);
+    summary = "\n\nПоказаны только имена, которые Telegram не определил как занятые. Это не гарантия, что их разрешат закрепить: возможны резервы и collectible usernames.";
+    const message = "🔍 Возможные свободные username для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
       "\n\n" + lines.join("\n") + summary;
     try {
       await ctx.telegram.editMessageText(
@@ -329,11 +344,11 @@ bot.on("text", async (ctx) => {
         statusMessage.message_id,
         undefined,
         message,
-        resultKeyboard(names)
+        resultKeyboard(available)
       );
     } catch (error) {
       console.error("Could not update results message:", error.message);
-      await ctx.reply(message, resultKeyboard(names));
+      await ctx.reply(message, resultKeyboard(available));
     }
     return;
   }

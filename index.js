@@ -86,8 +86,17 @@ async function initResolver() {
     console.log("MTProto username lookup is ready.");
   } catch (error) {
     resolverClient = null;
-    resolverStatus = "Ошибка подключения MTProto: " + (error?.errorMessage || error?.message || String(error)) + ". Проверь API_ID/API_HASH и сетевое подключение Render к Telegram.";
-    console.error("MTProto lookup could not start:", error);
+    const errorText = String(error?.errorMessage || error?.message || error || "");
+    const floodWait = errorText.match(/FLOOD_WAIT[_ ](\\d+)/i);
+    if (floodWait) {
+      const seconds = Number(floodWait[1]);
+      const minutes = Math.ceil(seconds / 60);
+      resolverStatus = "Telegram временно ограничил подключение (FLOOD_WAIT). Нужно подождать примерно " + minutes + " мин. Не перезапускай сервис и не запускай повторные проверки до окончания ожидания.";
+      console.warn("MTProto startup rate-limited by Telegram; retry after", seconds, "seconds.");
+    } else {
+      resolverStatus = "Ошибка подключения MTProto: " + errorText + ". Проверь API_ID/API_HASH и сетевое подключение Render к Telegram.";
+      console.error("MTProto lookup could not start:", error);
+    }
   }
 }
 

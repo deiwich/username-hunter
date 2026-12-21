@@ -36,6 +36,20 @@ let favorites = {};
 let resolverClient = null;
 let resolverStatus = "Проверка ещё не запускалась.";
 const usernameCheckCache = new Map();
+let resolverCooldownUntil = 0;
+let lastUsernameCheckAt = 0;
+
+function telegramLimitedResult(errorText) {
+  const match = String(errorText).match(/FLOOD_WAIT[_ ](\\d+)/i);
+  const seconds = match ? Number(match[1]) : 60;
+  resolverCooldownUntil = Math.max(resolverCooldownUntil, Date.now() + seconds * 1000);
+  return {
+    status: "limited",
+    label: "Telegram временно ограничил проверки",
+    detail: errorText,
+    retryAfterSeconds: seconds
+  };
+}
 
 async function loadFavorites() {
   await fs.mkdir(DATA_DIR, { recursive: true });
@@ -106,11 +120,22 @@ function rpcErrorText(error) {
 
 async function checkUsername(username) {
   if (!resolverClient) return { status: "unknown", label: "не удалось проверить", detail: resolverStatus };
+  if (Date.now() < resolverCooldownUntil) {
+    return {
+      status: "limited",
+      label: "Telegram временно ограничил проверки",
+      retryAfterSeconds: Math.ceil((resolverCooldownUntil - Date.now()) / 1000)
+    };
+  }
   const normalized = String(username || "").replace(/^@/, "").toLowerCase();
   const cached = usernameCheckCache.get(normalized);
   if (cached && Date.now() - cached.checkedAt < 5 * 60 * 1000) return cached.result;
 
   try {
+    // Keep requests spaced out to reduce the chance of Telegram rate limits.
+    const spacing = 1500 - (Date.now() - lastUsernameCheckAt);
+    if (spacing > 0) await new Promise((resolve) => setTimeout(resolve, spacing));
+    lastUsernameCheckAt = Date.now();
     const result = await resolverClient.call({
       _: "contacts.resolveUsername",
       username
@@ -121,7 +146,7 @@ async function checkUsername(username) {
       let checked;
       if (errorText.includes("USERNAME_NOT_OCCUPIED")) checked = { status: "unoccupied", label: "не занят · возможно свободен" };
       else if (errorText.includes("USERNAME_INVALID")) checked = { status: "invalid", label: "недопустимое имя" };
-      else if (/FLOOD_WAIT|SLOWMODE_WAIT|TOO_MANY_REQUESTS/.test(errorText)) checked = { status: "limited", label: "Telegram временно ограничил проверки", detail: errorText };
+      else if (/FLOOD_WAIT|SLOWMODE_WAIT|TOO_MANY_REQUESTS/.test(errorText)) checked = telegramLimitedResult(errorText);
       else checked = { status: "unknown", label: "не удалось проверить", detail: errorText };
       usernameCheckCache.set(normalized, { result: checked, checkedAt: Date.now() });
       return checked;
@@ -336,7 +361,7 @@ async function showAvailableMarket(ctx, mode) {
   if (available.length < 5) {
     await ctx.reply(
       limited
-        ? "⏳ Telegram временно ограничил проверки. Нашлось " + available.length + " возможных свободных имён. Попробуй немного позже — тогда продолжим поиск."
+        ? "⏳ Telegram временно ограничил проверки. Нашлось " + available.length + " возможных свободных имён. Подожди примерно " + Math.ceil((resolverCooldownUntil - Date.now()) / 60000) + " мин. и попробуй снова."
         : available.length
           ? "Нашлось только " + available.length + " возможных свободных username. Не буду добавлять занятые или непроверенные имена. Попробуй запустить поиск ещё раз."
           : "Пока не удалось найти свободные варианты. Попробуй ещё раз немного позже.",

@@ -290,7 +290,6 @@ async function showAvailableMarket(ctx, mode) {
     return;
   }
 
-  const statusMessage = await ctx.reply("⏳ Проверяю варианты через Telegram. Занятые и непроверенные имена будут исключены...");
   const available = [];
   for (const name of candidates) {
     const result = await checkUsername(name);
@@ -302,10 +301,9 @@ async function showAvailableMarket(ctx, mode) {
 
   if (!available.length) {
     const wasLimited = candidates.some((name) => usernameCheckCache.get(name)?.result.status === "limited");
-    await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
-      wasLimited
-        ? "⏳ Telegram временно ограничил проверки. Подожди немного и запусти поиск снова."
-        : "Не нашёл свободных вариантов среди проверенных имён. Попробуй позже.");
+    await ctx.reply(wasLimited
+      ? "⏳ Telegram временно ограничил проверки. Попробуй немного позже."
+      : "Не нашёл свободных вариантов среди проверенных имён. Попробуй ещё раз.", mainKeyboard());
     return;
   }
 
@@ -347,10 +345,11 @@ async function showAvailableMarket(ctx, mode) {
   const heading = isExpensive
     ? "💎 Возможные свободные username с наибольшим ценовым ориентиром"
     : "📈 Возможные свободные перспективные username";
-  await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
+  await ctx.reply(
     heading + "\n\n" + lines.join("\n\n") +
     "\n\nЗанятые, недопустимые и непроверенные имена не показываются. Telegram не определил эти имена как занятые на момент проверки, но это не гарантия возможности закрепления. Цена — только ориентир по похожим объявлениям или продажам, не подтверждённая стоимость конкретного username.",
-    mainKeyboard());
+    mainKeyboard()
+  );
 }
 
 async function showMarket(ctx, mode) {
@@ -464,10 +463,43 @@ bot.action("menu_search", async (ctx) => {
   await safeEdit(ctx, "🔎 НАЙТИ СВОБОДНЫЙ USERNAME\n\nСначала выбери, для чего нужно имя:", categoryKeyboard());
 });
 
+async function showInstantGenerated(ctx) {
+  const roots = [
+    "nova", "luna", "vibe", "nexo", "zyra", "aero", "mira", "zeno",
+    "lyra", "orbi", "kairo", "velox", "pixel", "cosmo", "raven", "astro",
+    "echo", "blaze", "nox", "sora", "aura", "onyx", "zen", "lux",
+    "gold", "prime", "royal", "mint", "moon", "star", "fox", "wolf"
+  ];
+  const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))].slice(0, 40);
+  if (!resolverClient) {
+    await ctx.reply("Сейчас не подключена проверка Telegram, поэтому я не буду показывать непроверенные имена. Попробуй позже.", mainKeyboard());
+    return;
+  }
+  const available = [];
+  let limited = false;
+  for (const name of candidates) {
+    const result = await checkUsername(name);
+    if (result.status === "unoccupied") available.push(name);
+    if (result.status === "limited") { limited = true; break; }
+    if (available.length >= 15) break;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+  if (!available.length) {
+    await ctx.reply(limited
+      ? "Telegram временно ограничил проверки. Попробуй ещё раз чуть позже."
+      : "Среди проверенных вариантов пока не нашлось свободных. Нажми «Придумать username» ещё раз.", mainKeyboard());
+    return;
+  }
+  const message = "✨ СВОБОДНЫЕ ИДЕИ ДЛЯ USERNAME\n\n" +
+    available.map((name, index) => (index + 1) + ". @" + name).join("\n") +
+    "\n\nПоказаны только имена, которые Telegram не определил как занятые. Возможность закрепить имя нужно проверить в самом Telegram.";
+  await ctx.reply(message, resultKeyboard(available));
+}
+
 bot.action("menu_generate", async (ctx) => {
-  await ctx.answerCbQuery();
-  sessions.set(ctx.from.id, { mode: "choose_category", flow: "generate" });
-  await safeEdit(ctx, "✨ ПРИДУМАТЬ USERNAME\n\nВыбери, для чего нужно имя:", categoryKeyboard());
+  await ctx.answerCbQuery("Подбираю свободные username...");
+  sessions.set(ctx.from.id, { mode: "done", flow: "generate", category: "account", style: "all" });
+  await showInstantGenerated(ctx);
 });
 
 bot.action("menu_categories", async (ctx) => {

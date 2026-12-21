@@ -362,18 +362,18 @@ async function showAvailableMarket(ctx, mode) {
   const lines = ranked.map((item, index) => {
     const details = isExpensive
       ? item.estimate
-        ? "\\nОриентир: " + marketPrice(item.estimate.low) + " – " + marketPrice(item.estimate.high) +
-          "\\nОснова: " + item.estimate.basis
-        : "\\nОценка цены: недостаточно рыночных данных"
+        ? "\nОриентир: " + marketPrice(item.estimate.low) + " – " + marketPrice(item.estimate.high) +
+          "\nОснова: " + item.estimate.basis
+        : "\nОценка цены: недостаточно рыночных данных"
       : mode === "rare"
-        ? "\\nКритерий: необычное сочетание букв"
-        : "\\nКритерий: визуально приятное написание";
+        ? "\nКритерий: необычное сочетание букв"
+        : "\nКритерий: визуально приятное написание";
     return (index + 1) + ". @" + item.name + details;
   });
 
   await ctx.reply(
-    heading + "\\n\\n" + lines.join("\\n\\n") +
-    "\\n\\nНайдено не менее пяти имён, которые Telegram не определил как занятые на момент проверки. Это предварительная проверка, а не гарантия, что Telegram позволит закрепить username. Оценка цены — ориентир по похожим рыночным данным, а не гарантированная стоимость.",
+    heading + "\n\n" + lines.join("\n\n") +
+    "\n\nНайдено не менее пяти имён, которые Telegram не определил как занятые на момент проверки. Это предварительная проверка, а не гарантия, что Telegram позволит закрепить username. Оценка цены — ориентир по похожим рыночным данным, а не гарантированная стоимость.",
     resultKeyboard(ranked.map((item) => item.name))
   );
 }

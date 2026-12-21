@@ -132,20 +132,24 @@ function mainKeyboard() {
   ]);
 }
 
-async function fetchMarketUsernames(sort = "price_desc") {
-  const response = await fetch("https://app.apiton.org/v2.Catalog/List", {
+async function apiTonPost(method, body) {
+  const response = await fetch("https://app.apiton.org/v2." + method, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      kind: "username",
-      statuses: ["auction", "sale"],
-      sort,
-      limit: 30
-    }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000)
   });
-  if (!response.ok) throw new Error("Market API HTTP " + response.status);
-  const payload = await response.json();
+  if (!response.ok) throw new Error("apiTON HTTP " + response.status);
+  return response.json();
+}
+
+async function fetchMarketUsernames(sort = "price_desc") {
+  const payload = await apiTonPost("Catalog/List", {
+    kind: "username",
+    statuses: ["sale", "auction"],
+    sort,
+    limit: 30
+  });
   const items = Array.isArray(payload.items) ? payload.items : [];
   return items.filter((item) =>
     item && typeof item.name === "string" &&
@@ -153,10 +157,23 @@ async function fetchMarketUsernames(sort = "price_desc") {
   );
 }
 
-function marketPrice(item) {
-  const amount = Number(item.price);
-  const currency = item.price_currency || item.currency || "TON";
-  return amount.toLocaleString("en-US", { maximumFractionDigits: 4 }) + " " + currency;
+async function fetchRecentUsernameSales() {
+  try {
+    const payload = await apiTonPost("Catalog/Events", {
+      kind: "username",
+      types: ["sold"],
+      limit: 100
+    });
+    return Array.isArray(payload.events) ? payload.events :
+      Array.isArray(payload.items) ? payload.items : [];
+  } catch (error) {
+    console.warn("Could not load recent username sales:", error.message);
+    return [];
+  }
+}
+
+function marketPrice(value) {
+  return Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " TON";
 }
 
 function marketItemUrl(item) {
@@ -175,10 +192,41 @@ function marketScore(item) {
   return Math.min(10, Math.round(score * 10) / 10);
 }
 
+function estimatedMarketRange(item, sales) {
+  const length = item.name.length;
+  const comparable = sales
+    .filter((sale) => typeof sale.name === "string" &&
+      sale.name.length === length &&
+      Number.isFinite(Number(sale.price)) && Number(sale.price) > 0)
+    .map((sale) => Number(sale.price))
+    .sort((a, b) => a - b);
+
+  if (comparable.length >= 5) {
+    const lower = comparable[Math.floor((comparable.length - 1) * 0.25)];
+    const upper = comparable[Math.ceil((comparable.length - 1) * 0.75)];
+    return {
+      low: Math.min(lower, upper),
+      high: Math.max(lower, upper),
+      basis: "25–75-й процентили недавних продаж username той же длины (" + comparable.length + " сделок)"
+    };
+  }
+
+  // With too few completed-sale comparables, keep the estimate close to the live ask.
+  const ask = Number(item.price);
+  return {
+    low: ask * 0.9,
+    high: ask * 1.1,
+    basis: "ориентир ±10% от текущей цены объявления; недостаточно сопоставимых продаж"
+  };
+}
+
 async function showMarket(ctx, mode) {
   await ctx.answerCbQuery("Получаю актуальные данные о ценах...");
   try {
-    const items = await fetchMarketUsernames("price_desc");
+    const [items, sales] = await Promise.all([
+      fetchMarketUsernames("price_desc"),
+      fetchRecentUsernameSales()
+    ]);
     const selected = mode === "expensive"
       ? items.sort((a, b) => Number(b.price) - Number(a.price)).slice(0, 12)
       : items.sort((a, b) => marketScore(b) - marketScore(a) || Number(b.price) - Number(a.price)).slice(0, 12);
@@ -191,16 +239,19 @@ async function showMarket(ctx, mode) {
     const heading = mode === "expensive" ? "💎 Самые дорогие username на рынке" : "📈 Перспективные username с активными предложениями";
     const lines = selected.map((item, index) => {
       const status = item.status === "auction" ? "Аукцион" : "Продажа";
-      const priceLabel = item.status === "auction" && item.min_bid
-        ? "Текущая цена: " + marketPrice(item) + " · следующий минимум: " + Number(item.min_bid).toLocaleString("en-US", { maximumFractionDigits: 4 }) + " TON"
-        : "Цена предложения: " + marketPrice(item);
+      const priceLabel = item.status === "auction"
+        ? "Текущая ставка: " + marketPrice(item.price)
+        : "Цена объявления: " + marketPrice(item.price);
+      const range = estimatedMarketRange(item, sales);
       const score = mode === "promising" ? "\\nОценка привлекательности: " + marketScore(item) + "/10" : "";
-      return (index + 1) + ". @" + item.name + "\\n" + priceLabel + "\\nСтатус: " + status + score + "\\n" + marketItemUrl(item);
+      const rangeLabel = "\\nОриентир по рынку: " + marketPrice(range.low) + " – " + marketPrice(range.high) +
+        "\\nОснова оценки: " + range.basis;
+      return (index + 1) + ". @" + item.name + "\\n" + priceLabel + rangeLabel + "\\nСтатус: " + status + score + "\\n" + marketItemUrl(item);
     });
 
     await ctx.reply(
       heading + "\\n\\n" + lines.join("\\n\\n") +
-      "\\n\\nИсточник: каталог TON/Fragment. Цены относятся к текущим предложениям и могут измениться; перед покупкой открой ссылку и проверь сумму и статус.",
+      "\\n\\nИсточник: apiTON и Fragment. Цена объявления — текущая цена предложения, не гарантированная цена сделки. Диапазон — оценка по недавним сопоставимым продажам, а при нехватке данных — ориентир от цены объявления. Перед покупкой проверь актуальную сумму на Fragment.",
       mainKeyboard()
     );
   } catch (error) {

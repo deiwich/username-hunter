@@ -857,7 +857,9 @@ async function shutdown(signal) {
 
 async function main() {
   await loadFavorites();
-  await initResolver();
+
+  // Start the Telegram bot first. MTProto username lookup is optional and
+  // must never prevent /start or menu buttons from responding.
   const publicUrl = process.env.RENDER_EXTERNAL_URL;
   if (publicUrl) {
     const domain = new URL(publicUrl).hostname;
@@ -877,6 +879,9 @@ async function main() {
     await bot.launch();
     console.log("Username Hunter bot started in polling mode.");
   }
+
+  // Connect the optional username checker in the background.
+  void initResolver();
 }
 
 main().catch((error) => {

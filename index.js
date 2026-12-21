@@ -267,9 +267,12 @@ function estimateAvailableValue(name, marketItems, sales) {
 
 async function showAvailableMarket(ctx, mode) {
   const isExpensive = mode === "expensive";
-  await ctx.answerCbQuery(isExpensive
-    ? "Ищу возможные свободные дорогие имена..."
-    : "Ищу возможные свободные перспективные имена...");
+  const isButton = Boolean(ctx.update?.callback_query);
+  if (isButton) {
+    await ctx.answerCbQuery(isExpensive
+      ? "Ищу возможные свободные дорогие имена..."
+      : "Ищу возможные свободные перспективные имена...");
+  }
 
   const roots = [
     "nova", "luna", "vibe", "nexo", "zyra", "aero", "mira", "zeno",
@@ -645,13 +648,24 @@ bot.action("menu_help", async (ctx) => {
 });
 
 bot.on("text", async (ctx) => {
-  const session = sessions.get(ctx.from.id);
-  if (!session || session.mode !== "awaiting_keyword") {
-    await ctx.reply("Выбери действие в меню:", mainKeyboard());
+  const text = ctx.message.text.trim();
+  const normalizedText = text.toLowerCase().replace(/ё/g, "е").replace(/[.!?]/g, "").replace(/\\s+/g, " ");
+  if (/^(дорогие свободные|дорогие|свободные дорогие|💎 дорогие)$/.test(normalizedText)) {
+    await showAvailableMarket(ctx, "expensive");
+    return;
+  }
+  if (/^(перспективные свободные|перспективные|свободные перспективные|📈 перспективные)$/.test(normalizedText)) {
+    await showAvailableMarket(ctx, "promising");
     return;
   }
 
-  const seed = ctx.message.text.trim();
+  const session = sessions.get(ctx.from.id);
+  if (!session || session.mode !== "awaiting_keyword") {
+    await ctx.reply("Выбери действие в меню или напиши «дорогие свободные» / «перспективные свободные».", mainKeyboard());
+    return;
+  }
+
+  const seed = text;
   if (seed.length < 2 || seed.length > 40) {
     await ctx.reply("Отправь слово длиной от 2 до 40 символов.");
     return;

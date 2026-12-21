@@ -284,7 +284,7 @@ async function showAvailableMarket(ctx, mode) {
   }
 
   if (!resolverClient) {
-    await ctx.reply("Проверка Telegram сейчас недоступна.\\n\\nПричина: " + resolverStatus + "\\n\\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
+    await ctx.reply("Проверка Telegram сейчас недоступна.\n\nПричина: " + resolverStatus + "\n\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
     return;
   }
 
@@ -502,7 +502,7 @@ async function showInstantGenerated(ctx) {
   ];
   const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))].slice(0, 40);
   if (!resolverClient) {
-    await ctx.reply("Проверка Telegram сейчас недоступна.\\n\\nПричина: " + resolverStatus + "\\n\\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
+    await ctx.reply("Проверка Telegram сейчас недоступна.\n\nПричина: " + resolverStatus + "\n\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
     return;
   }
   const available = [];

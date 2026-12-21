@@ -186,13 +186,13 @@ bot.action("menu_home", async (ctx) => {
 
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();
-  sessions.set(ctx.from.id, { mode: "search" });
+  sessions.set(ctx.from.id, { mode: "choose_category", flow: "search" });
   await safeEdit(ctx, "🔍 Поиск username\n\nВыбери тип username:", categoryKeyboard());
 });
 
 bot.action("menu_generate", async (ctx) => {
   await ctx.answerCbQuery();
-  sessions.set(ctx.from.id, { mode: "generate" });
+  sessions.set(ctx.from.id, { mode: "choose_category", flow: "generate" });
   await safeEdit(ctx, "✨ Генератор username\n\nВыбери категорию:", categoryKeyboard());
 });
 
@@ -304,34 +304,46 @@ bot.on("text", async (ctx) => {
   session.mode = "done";
   sessions.set(ctx.from.id, session);
 
-  const statusMessage = await ctx.reply("⏳ Подготавливаю варианты и проверяю занятость...");
-  const checked = [];
-  for (const name of names) {
-    checked.push({ name, result: await checkUsername(name) });
-    await new Promise((resolve) => setTimeout(resolve, 350));
-  }
+  let lines;
+  let summary;
 
-  const lines = checked.map(({ name, result }, index) =>
-    (index + 1) + ". @" + name + " — " + result.label
-  );
-  const summary = resolverClient
-    ? "\n\nПроверка выполнена через Telegram. «Не занят» означает, что Telegram не нашёл публичный username, но не гарантирует возможность его назначения."
-    : "\n\nПроверка отключена. Добавь API_ID и API_HASH в секреты хостинга, чтобы включить MTProto.";
-  const message = "✨ Варианты для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
-    "\n\n" + lines.join("\n") + summary;
-
-  try {
-    await ctx.telegram.editMessageText(
-      ctx.chat.id,
-      statusMessage.message_id,
-      undefined,
-      message,
-      resultKeyboard(names)
+  if (session.flow === "search") {
+    const statusMessage = await ctx.reply("⏳ Проверяю варианты через Telegram...");
+    const checked = [];
+    for (const name of names) {
+      checked.push({ name, result: await checkUsername(name) });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    lines = checked.map(({ name, result }, index) =>
+      (index + 1) + ". @" + name + " — " + result.label
     );
-  } catch (error) {
-    console.error("Could not update results message:", error.message);
-    await ctx.reply(message, resultKeyboard(names));
+    summary = resolverClient
+      ? "\n\n«Не занят» означает, что Telegram не нашёл публичный username. Это не гарантия, что его разрешат закрепить: возможны резервы и collectible usernames."
+      : "\n\nПроверка недоступна: добавь API_ID и API_HASH в секреты хостинга, чтобы включить MTProto.";
+    const message = "🔍 Результаты поиска для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
+      "\n\n" + lines.join("\n") + summary;
+    try {
+      await ctx.telegram.editMessageText(
+        ctx.chat.id,
+        statusMessage.message_id,
+        undefined,
+        message,
+        resultKeyboard(names)
+      );
+    } catch (error) {
+      console.error("Could not update results message:", error.message);
+      await ctx.reply(message, resultKeyboard(names));
+    }
+    return;
   }
+
+  lines = names.map((name, index) => (index + 1) + ". @" + name);
+  summary = "\n\nЭто идеи, а не результаты проверки. Для проверки выбери «Поиск» в главном меню.";
+  await ctx.reply(
+    "✨ Сгенерированные идеи для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
+    "\n\n" + lines.join("\n") + summary,
+    resultKeyboard(names)
+  );
 });
 
 bot.catch((error, ctx) => {

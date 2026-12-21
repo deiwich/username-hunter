@@ -353,12 +353,30 @@ bot.on("text", async (ctx) => {
     return;
   }
 
-  lines = names.map((name, index) => (index + 1) + ". @" + name);
-  summary = "\n\nЭто идеи, а не результаты проверки. Для проверки выбери «Поиск» в главном меню.";
+  const generatedChecks = [];
+  for (const name of names) {
+    generatedChecks.push({ name, result: await checkUsername(name) });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+  const availableGenerated = generatedChecks
+    .filter(({ result }) => result.status === "unoccupied")
+    .map(({ name }) => name);
+
+  if (!availableGenerated.length) {
+    await ctx.reply(
+      resolverClient
+        ? "✨ Среди сгенерированных вариантов не нашлось свободных username. Попробуй другое слово или стиль."
+        : "✨ Проверка Telegram недоступна, поэтому не буду показывать непроверенные варианты. Попробуй позже."
+    );
+    return;
+  }
+
+  lines = availableGenerated.map((name, index) => (index + 1) + ". @" + name);
+  summary = "\n\nПоказаны только имена, которые Telegram не определил как занятые. Это не гарантия, что их разрешат закрепить.";
   await ctx.reply(
-    "✨ Сгенерированные идеи для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
+    "✨ Возможные свободные username для " + CATEGORIES[category] + " · " + STYLES[session.style || "all"] +
     "\n\n" + lines.join("\n") + summary,
-    resultKeyboard(names)
+    resultKeyboard(availableGenerated)
   );
 });
 

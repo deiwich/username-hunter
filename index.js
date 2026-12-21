@@ -220,6 +220,100 @@ function estimatedMarketRange(item, sales) {
   };
 }
 
+function estimateAvailableValue(name, marketItems, sales) {
+  const sold = sales
+    .filter((sale) => typeof sale.name === "string" &&
+      sale.name.length === name.length &&
+      Number.isFinite(Number(sale.price)) && Number(sale.price) > 0)
+    .map((sale) => Number(sale.price))
+    .sort((a, b) => a - b);
+
+  if (sold.length >= 5) {
+    return {
+      low: sold[Math.floor((sold.length - 1) * 0.25)],
+      high: sold[Math.ceil((sold.length - 1) * 0.75)],
+      basis: "диапазон недавних продаж username той же длины"
+    };
+  }
+
+  const asks = marketItems
+    .filter((item) => typeof item.name === "string" &&
+      item.name.length === name.length &&
+      Number.isFinite(Number(item.price)) && Number(item.price) > 0)
+    .map((item) => Number(item.price))
+    .sort((a, b) => a - b);
+
+  if (asks.length >= 5) {
+    return {
+      low: asks[Math.floor((asks.length - 1) * 0.25)],
+      high: asks[Math.ceil((asks.length - 1) * 0.75)],
+      basis: "цены активных объявлений username той же длины, не завершённые сделки"
+    };
+  }
+  return null;
+}
+
+async function showAvailableExpensive(ctx) {
+  await ctx.answerCbQuery("Ищу дорогие по потенциалу свободные имена...");
+  const roots = [
+    "nova", "luna", "vibe", "nexo", "zyra", "aero", "mira", "zeno",
+    "lyra", "orbi", "kairo", "velox", "pixel", "cosmo", "raven", "astro",
+    "echo", "blaze", "nox", "sora", "aura", "onyx", "zen", "lux",
+    "gold", "prime", "royal", "mint", "moon", "star", "fox", "wolf"
+  ];
+  const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))]
+    .sort((a, b) => marketScore(b) - marketScore(a))
+    .slice(0, 80);
+
+  if (!resolverClient) {
+    await ctx.reply("Проверка занятости Telegram сейчас недоступна. Не буду выдавать непроверенные имена за свободные.", mainKeyboard());
+    return;
+  }
+
+  const statusMessage = await ctx.reply("⏳ Проверяю до 80 коротких и привлекательных вариантов через Telegram...");
+  const available = [];
+  for (const name of candidates) {
+    const result = await checkUsername(name);
+    if (result.status === "unoccupied") available.push(name);
+    if (available.length >= 12) break;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+
+  if (!available.length) {
+    await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
+      "Не нашёл возможных свободных вариантов среди проверенных имён. Попробуй позже.");
+    return;
+  }
+
+  let marketItems = [];
+  let sales = [];
+  try {
+    [marketItems, sales] = await Promise.all([
+      fetchMarketUsernames("price_desc"),
+      fetchRecentUsernameSales()
+    ]);
+  } catch (error) {
+    console.warn("Could not load market benchmarks:", error.message);
+  }
+
+  const lines = available.map((name, index) => {
+    const estimate = estimateAvailableValue(name, marketItems, sales);
+    const price = estimate
+      ? "Ориентир: " + marketPrice(estimate.low) + " – " + marketPrice(estimate.high) +
+        "\\nОснова: " + estimate.basis
+      : "Ориентировочная цена: нет достаточных рыночных данных";
+    return (index + 1) + ". @" + name +
+      "\\nОценка привлекательности: " + marketScore({ name }) + "/10" +
+      "\\n" + price +
+      "\\nhttps://fragment.com/username/" + encodeURIComponent(name);
+  });
+
+  await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
+    "💎 Возможные свободные username с высоким потенциалом\\n\\n" + lines.join("\\n\\n") +
+    "\\n\\nTelegram не определил эти имена как занятые на момент проверки. Это не гарантия, что их можно закрепить. Оценка цены приблизительная: она основана на продажах или объявлениях имён той же длины и не является реальной ценой предложения для этого username.",
+    mainKeyboard());
+}
+
 async function showMarket(ctx, mode) {
   await ctx.answerCbQuery("Получаю актуальные данные о ценах...");
   try {
@@ -314,7 +408,7 @@ bot.action("menu_home", async (ctx) => {
   await safeEdit(ctx, "🏠 Главное меню\n\nВыбери действие:", mainKeyboard());
 });
 
-bot.action("market_expensive", (ctx) => showMarket(ctx, "expensive"));
+bot.action("market_expensive", (ctx) => showAvailableExpensive(ctx));
 bot.action("market_promising", (ctx) => showMarket(ctx, "promising"));
 
 bot.action("menu_search", async (ctx) => {

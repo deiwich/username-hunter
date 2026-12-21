@@ -3,6 +3,7 @@ require("dotenv").config();
 const { Telegraf, Markup } = require("telegraf");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { randomBytes } = require("node:crypto");
 const { generate } = require("./generator");
 
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -368,8 +369,25 @@ async function shutdown(signal) {
 async function main() {
   await loadFavorites();
   await initResolver();
-  await bot.launch();
-  console.log("Username Hunter bot started.");
+  const publicUrl = process.env.RENDER_EXTERNAL_URL;
+  if (publicUrl) {
+    const domain = new URL(publicUrl).hostname;
+    const port = Number(process.env.PORT) || 10000;
+    const webhookSecret = randomBytes(32).toString("hex");
+    await bot.launch({
+      webhook: {
+        domain,
+        port,
+        path: "/telegram",
+        secretToken: webhookSecret,
+        maxConnections: 10
+      }
+    });
+    console.log("Username Hunter bot started in webhook mode:", domain);
+  } else {
+    await bot.launch();
+    console.log("Username Hunter bot started in polling mode.");
+  }
 }
 
 main().catch((error) => {

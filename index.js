@@ -225,7 +225,88 @@ bot.action(/^style_(short|aesthetic|rare|all)$/, async (ctx) => {
   await safeEdit(
     ctx,
     "Стиль: " + STYLES[session.style] + "\nКатегория: " + CATEGORIES[session.category || "account"] +
-    "\n\nОтправь слово или тему для username.\nНапример: star, music, fox или звезда."
+    "\n\nОтправь слово или тему для username.\nНапример: star, music, fox или звезда.\n\nИли нажми кнопку ниже, чтобы подобрать имена без своего слова.",
+    Markup.inlineKeyboard([
+      [Markup.button.callback("🎲 Подобрать без слова", "random_names")]
+    ])
+  );
+});
+
+bot.action("random_names", async (ctx) => {
+  await ctx.answerCbQuery("Подбираю случайные варианты...");
+  const session = sessions.get(ctx.from.id) || {};
+  if (!session.category || !session.style || !session.flow) {
+    await ctx.reply("Сначала выбери «Поиск» или «Генератор», категорию и стиль.", mainKeyboard());
+    return;
+  }
+
+  const roots = [
+    "nova", "luna", "vibe", "nexo", "zyra", "aero", "kairo", "mira",
+    "zeno", "orbi", "lyra", "velox", "pixel", "cosmo", "raven", "astro",
+    "echo", "blaze", "nox", "sora", "cloud", "myst", "aura", "fox"
+  ];
+  const shuffled = [...roots].sort(() => Math.random() - 0.5);
+  const candidates = [...new Set(shuffled.flatMap((root) =>
+    generate(root, session.style || "all", session.category || "account")
+  ))].slice(0, 30);
+
+  if (session.flow === "search") {
+    const statusMessage = await ctx.reply("⏳ Проверяю случайные варианты через Telegram...");
+    const checked = [];
+    for (const name of candidates) {
+      checked.push({ name, result: await checkUsername(name) });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    const available = checked
+      .filter(({ result }) => result.status === "unoccupied")
+      .map(({ name }) => name);
+    if (!available.length) {
+      await ctx.telegram.editMessageText(
+        ctx.chat.id,
+        statusMessage.message_id,
+        undefined,
+        resolverClient
+          ? "🔍 Среди случайных вариантов не нашлось свободных username. Нажми кнопку ещё раз или выбери другой стиль."
+          : "🔍 Проверка Telegram недоступна, поэтому не могу отобрать свободные имена. Попробуй позже."
+      );
+      return;
+    }
+    const message = "🎲 Случайные возможные свободные username для " + CATEGORIES[session.category] +
+      " · " + STYLES[session.style] + "\n\n" +
+      available.map((name, i) => (i + 1) + ". @" + name).join("\n") +
+      "\n\nПоказаны только имена, которые Telegram не определил как занятые. Это не гарантия, что их разрешат закрепить.";
+    await ctx.telegram.editMessageText(
+      ctx.chat.id,
+      statusMessage.message_id,
+      undefined,
+      message,
+      resultKeyboard(available)
+    );
+    return;
+  }
+
+  const checked = [];
+  for (const name of candidates) {
+    checked.push({ name, result: await checkUsername(name) });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  }
+  const available = checked
+    .filter(({ result }) => result.status === "unoccupied")
+    .map(({ name }) => name);
+  if (!available.length) {
+    await ctx.reply(
+      resolverClient
+        ? "🎲 Среди случайных вариантов не нашлось свободных username. Нажми кнопку ещё раз или выбери другой стиль."
+        : "🎲 Проверка Telegram недоступна, поэтому не могу отобрать свободные имена. Попробуй позже."
+    );
+    return;
+  }
+  await ctx.reply(
+    "🎲 Случайные возможные свободные username для " + CATEGORIES[session.category] +
+    " · " + STYLES[session.style] + "\n\n" +
+    available.map((name, i) => (i + 1) + ". @" + name).join("\n") +
+    "\n\nПоказаны только имена, которые Telegram не определил как занятые. Это не гарантия, что их разрешат закрепить.",
+    resultKeyboard(available)
   );
 });
 

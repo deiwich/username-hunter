@@ -126,9 +126,11 @@ async function checkUsername(username) {
 
 function mainKeyboard() {
   return Markup.inlineKeyboard([
-    [Markup.button.callback("🔍 Поиск", "menu_search"), Markup.button.callback("✨ Генератор", "menu_generate")],
-    [Markup.button.callback("💎 Дорогие", "market_expensive"), Markup.button.callback("📈 Перспективные", "market_promising")],
-    [Markup.button.callback("⭐ Избранное", "menu_favorites"), Markup.button.callback("ℹ️ Помощь", "menu_help")]
+    [Markup.button.callback("🔎 Найти свободный", "menu_search")],
+    [Markup.button.callback("✨ Придумать username", "menu_generate")],
+    [Markup.button.callback("💎 Дорогие · свободные", "market_expensive")],
+    [Markup.button.callback("📈 Перспективные · свободные", "market_promising")],
+    [Markup.button.callback("⭐ Избранное", "menu_favorites"), Markup.button.callback("❔ Как пользоваться", "menu_help")]
   ]);
 }
 
@@ -376,20 +378,21 @@ async function showMarket(ctx, mode) {
 
 function categoryKeyboard() {
   return Markup.inlineKeyboard([
-    [Markup.button.callback(CATEGORIES.account, "cat_account")],
-    [Markup.button.callback(CATEGORIES.channel, "cat_channel")],
-    [Markup.button.callback(CATEGORIES.bot, "cat_bot")],
-    [Markup.button.callback("⬅️ Назад", "menu_home")]
+    [Markup.button.callback("👤 Для личного аккаунта", "cat_account")],
+    [Markup.button.callback("📢 Для канала", "cat_channel")],
+    [Markup.button.callback("🤖 Для бота", "cat_bot")],
+    [Markup.button.callback("🏠 Главное меню", "menu_home")]
   ]);
 }
 
 function styleKeyboard() {
   return Markup.inlineKeyboard([
-    [Markup.button.callback(STYLES.short, "style_short")],
-    [Markup.button.callback(STYLES.aesthetic, "style_aesthetic")],
-    [Markup.button.callback(STYLES.rare, "style_rare")],
-    [Markup.button.callback(STYLES.all, "style_all")],
-    [Markup.button.callback("⬅️ Назад", "menu_categories")]
+    [Markup.button.callback("⚡ Короткие", "style_short")],
+    [Markup.button.callback("🌙 Красивые", "style_aesthetic")],
+    [Markup.button.callback("💎 Необычные", "style_rare")],
+    [Markup.button.callback("🌟 Все варианты", "style_all")],
+    [Markup.button.callback("⬅️ К выбору типа", "menu_categories")],
+    [Markup.button.callback("🏠 Главное меню", "menu_home")]
   ]);
 }
 
@@ -415,7 +418,7 @@ async function safeEdit(ctx, text, extra = {}) {
 bot.start(async (ctx) => {
   sessions.set(ctx.from.id, {});
   await ctx.reply(
-    "👋 Добро пожаловать в Username Hunter!\n\nГенерируй идеи username для аккаунтов, каналов и ботов. Проверяй их, сохраняй понравившиеся варианты.",
+    "👋 Привет! Это Username Hunter.\n\nЗдесь можно найти свободный username, придумать новый или посмотреть варианты с потенциалом.\n\n👇 Просто выбери, что хочешь сделать. Занятые и непроверенные имена мы не показываем.",
     mainKeyboard()
   );
 });
@@ -434,13 +437,13 @@ bot.action("market_promising", (ctx) => showAvailableMarket(ctx, "promising"));
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();
   sessions.set(ctx.from.id, { mode: "choose_category", flow: "search" });
-  await safeEdit(ctx, "🔍 Поиск username\n\nВыбери тип username:", categoryKeyboard());
+  await safeEdit(ctx, "🔎 НАЙТИ СВОБОДНЫЙ USERNAME\n\nСначала выбери, для чего нужно имя:", categoryKeyboard());
 });
 
 bot.action("menu_generate", async (ctx) => {
   await ctx.answerCbQuery();
   sessions.set(ctx.from.id, { mode: "choose_category", flow: "generate" });
-  await safeEdit(ctx, "✨ Генератор username\n\nВыбери категорию:", categoryKeyboard());
+  await safeEdit(ctx, "✨ ПРИДУМАТЬ USERNAME\n\nВыбери, для чего нужно имя:", categoryKeyboard());
 });
 
 bot.action("menu_categories", async (ctx) => {
@@ -470,8 +473,9 @@ bot.action(/^style_(short|aesthetic|rare|all)$/, async (ctx) => {
   sessions.set(ctx.from.id, session);
   await safeEdit(
     ctx,
-    "Стиль: " + STYLES[session.style] + "\nКатегория: " + CATEGORIES[session.category || "account"] +
-    "\n\nОтправь слово или тему для username.\nНапример: star, music, fox или звезда.\n\nИли нажми кнопку ниже, чтобы подобрать имена без своего слова.",
+    "ГОТОВО! Осталось выбрать идею.\n\nТип: " + CATEGORIES[session.category || "account"] +
+    "\nСтиль: " + STYLES[session.style] +
+    "\n\n✍️ Напиши одно слово или тему.\nНапример: star, music, fox или звезда.\n\nНе знаешь, что написать? Нажми кнопку — бот сам подберёт варианты.",
     Markup.inlineKeyboard([
       [Markup.button.callback("🎲 Подобрать без слова", "random_names")]
     ])
@@ -604,7 +608,7 @@ bot.action("menu_help", async (ctx) => {
   await ctx.answerCbQuery();
   await safeEdit(
     ctx,
-    "ℹ️ Как пользоваться\n\n1. Нажми «Поиск» или «Генератор».\n2. Выбери тип: аккаунт, канал или бот.\n3. Выбери стиль.\n4. Отправь ключевое слово.\n5. Бот покажет варианты и, если MTProto настроен, предварительно проверит занятость.\n6. Нажимай ⭐, чтобы сохранить понравившиеся имена.\n\nВажно: «не занят» не гарантирует, что имя можно закрепить. Финально проверяй его в Telegram.",
+    "❔ КАК ПОЛЬЗОВАТЬСЯ БОТОМ\n\n🔎 Найти свободный — проверит варианты по твоему слову.\n✨ Придумать username — создаст идеи по выбранному стилю.\n💎 Дорогие — подберёт свободные имена с высоким ценовым ориентиром.\n📈 Перспективные — покажет свободные имена с хорошими характеристиками.\n\nКАК НАЧАТЬ:\n1. Выбери действие в главном меню.\n2. Укажи: аккаунт, канал или бот.\n3. Выбери стиль.\n4. Напиши слово или нажми «Подобрать без слова».\n5. Сохрани понравившееся имя кнопкой ⭐.\n\nМы скрываем занятые и непроверенные имена. Проверка предварительная: Telegram может ограничивать отдельные имена. Цена — оценка, а не обещание продажи.",
     mainKeyboard()
   );
 });

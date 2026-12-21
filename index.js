@@ -298,8 +298,11 @@ async function showAvailableMarket(ctx, mode) {
   }
 
   if (!available.length) {
+    const wasLimited = candidates.some((name) => usernameCheckCache.get(name)?.result.status === "limited");
     await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
-      "Не нашёл возможных свободных вариантов среди проверенных имён. Попробуй позже.");
+      wasLimited
+        ? "⏳ Telegram временно ограничил проверки. Подожди немного и запусти поиск снова."
+        : "Не нашёл свободных вариантов среди проверенных имён. Попробуй позже.");
     return;
   }
 
@@ -370,15 +373,15 @@ async function showMarket(ctx, mode) {
         ? "Текущая ставка: " + marketPrice(item.price)
         : "Цена объявления: " + marketPrice(item.price);
       const range = estimatedMarketRange(item, sales);
-      const score = mode === "promising" ? "\\nОценка привлекательности: " + marketScore(item) + "/10" : "";
-      const rangeLabel = "\\nОриентир по рынку: " + marketPrice(range.low) + " – " + marketPrice(range.high) +
-        "\\nОснова оценки: " + range.basis;
-      return (index + 1) + ". @" + item.name + "\\n" + priceLabel + rangeLabel + "\\nСтатус: " + status + score + "\\n" + marketItemUrl(item);
+      const score = mode === "promising" ? "\nОценка привлекательности: " + marketScore(item) + "/10" : "";
+      const rangeLabel = "\nОриентир по рынку: " + marketPrice(range.low) + " – " + marketPrice(range.high) +
+        "\nОснова оценки: " + range.basis;
+      return (index + 1) + ". @" + item.name + "\n" + priceLabel + rangeLabel + "\nСтатус: " + status + score + "\n" + marketItemUrl(item);
     });
 
     await ctx.reply(
-      heading + "\\n\\n" + lines.join("\\n\\n") +
-      "\\n\\nИсточник: apiTON и Fragment. Цена объявления — текущая цена предложения, не гарантированная цена сделки. Диапазон — оценка по недавним сопоставимым продажам, а при нехватке данных — ориентир от цены объявления. Перед покупкой проверь актуальную сумму на Fragment.",
+      heading + "\n\n" + lines.join("\n\n") +
+      "\n\nИсточник: apiTON и Fragment. Цена объявления — текущая цена предложения, не гарантированная цена сделки. Диапазон — оценка по недавним сопоставимым продажам, а при нехватке данных — ориентир от цены объявления. Перед покупкой проверь актуальную сумму на Fragment.",
       mainKeyboard()
     );
   } catch (error) {
@@ -437,9 +440,9 @@ bot.start(async (ctx) => {
 bot.command("menu", (ctx) => ctx.reply("Главное меню:", mainKeyboard()));
 
 bot.command("status", (ctx) => ctx.reply(
-  "🛠 СТАТУС ПРОВЕРКИ USERNAME\\n\\n" + resolverStatus +
-  (resolverClient ? "\\n\\nМожно запускать поиск." : "\\n\\nПоиск свободных имён не заработает, пока MTProto не подключится.") +
-  "\\n\\nЕсли здесь указана ошибка, проверь API_ID и API_HASH в Render → Environment. Не отправляй эти значения в чат.",
+  "🛠 СТАТУС ПРОВЕРКИ USERNAME\n\n" + resolverStatus +
+  (resolverClient ? "\n\nМожно запускать поиск." : "\n\nПоиск свободных имён не заработает, пока MTProto не подключится.") +
+  "\n\nЕсли здесь указана ошибка, проверь API_ID и API_HASH в Render → Environment. Не отправляй эти значения в чат.",
   mainKeyboard()
 ));
 
@@ -531,13 +534,16 @@ bot.action("random_names", async (ctx) => {
       .filter(({ result }) => result.status === "unoccupied")
       .map(({ name }) => name);
     if (!available.length) {
+      const wasLimited = checked.some(({ result }) => result.status === "limited");
       await ctx.telegram.editMessageText(
         ctx.chat.id,
         statusMessage.message_id,
         undefined,
-        resolverClient
-          ? "🔍 Среди случайных вариантов не нашлось свободных username. Нажми кнопку ещё раз или выбери другой стиль."
-          : "🔍 Проверка Telegram недоступна, поэтому не могу отобрать свободные имена. Попробуй позже."
+        wasLimited
+          ? "⏳ Telegram временно ограничил частые проверки. Подожди немного и попробуй снова."
+          : resolverClient
+            ? "🔍 Среди проверенных случайных вариантов свободных имён не нашлось. Нажми кнопку ещё раз или выбери другой стиль."
+            : "🔍 Проверка Telegram недоступна: " + resolverStatus
       );
       return;
     }
@@ -566,10 +572,13 @@ bot.action("random_names", async (ctx) => {
     .filter(({ result }) => result.status === "unoccupied")
     .map(({ name }) => name);
   if (!available.length) {
+    const wasLimited = checked.some(({ result }) => result.status === "limited");
     await ctx.reply(
-      resolverClient
-        ? "🎲 Среди случайных вариантов не нашлось свободных username. Нажми кнопку ещё раз или выбери другой стиль."
-        : "🎲 Проверка Telegram недоступна, поэтому не могу отобрать свободные имена. Попробуй позже."
+      wasLimited
+        ? "⏳ Telegram временно ограничил частые проверки. Подожди немного и попробуй снова."
+        : resolverClient
+          ? "🎲 Среди проверенных случайных вариантов свободных имён не нашлось. Попробуй ещё раз."
+          : "🎲 Проверка Telegram недоступна: " + resolverStatus
     );
     return;
   }

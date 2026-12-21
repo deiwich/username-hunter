@@ -300,17 +300,17 @@ async function showAvailableExpensive(ctx) {
     const estimate = estimateAvailableValue(name, marketItems, sales);
     const price = estimate
       ? "Ориентир: " + marketPrice(estimate.low) + " – " + marketPrice(estimate.high) +
-        "\\nОснова: " + estimate.basis
+        "\nОснова: " + estimate.basis
       : "Ориентировочная цена: нет достаточных рыночных данных";
     return (index + 1) + ". @" + name +
-      "\\nОценка привлекательности: " + marketScore({ name }) + "/10" +
-      "\\n" + price +
-      "\\nhttps://fragment.com/username/" + encodeURIComponent(name);
+      "\nОценка привлекательности: " + marketScore({ name }) + "/10" +
+      "\n" + price +
+      "\nhttps://fragment.com/username/" + encodeURIComponent(name);
   });
 
   await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
-    "💎 Возможные свободные username с высоким потенциалом\\n\\n" + lines.join("\\n\\n") +
-    "\\n\\nTelegram не определил эти имена как занятые на момент проверки. Это не гарантия, что их можно закрепить. Оценка цены приблизительная: она основана на продажах или объявлениях имён той же длины и не является реальной ценой предложения для этого username.",
+    "💎 Возможные свободные username с высоким потенциалом\n\n" + lines.join("\n\n") +
+    "\n\nTelegram не определил эти имена как занятые на момент проверки. Это не гарантия, что их можно закрепить. Оценка цены приблизительная: она основана на продажах или объявлениях имён той же длины и не является реальной ценой предложения для этого username.",
     mainKeyboard());
 }
 

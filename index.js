@@ -6,9 +6,9 @@ const path = require("node:path");
 const { randomBytes } = require("node:crypto");
 const { generate } = require("./generator");
 
-const BOT_TOKEN = process.env.BOT_TOKEN;
-const API_ID = Number(process.env.API_ID);
-const API_HASH = process.env.API_HASH;
+const BOT_TOKEN = process.env.BOT_TOKEN?.trim();
+const API_ID = Number.parseInt(process.env.API_ID?.trim() || "", 10);
+const API_HASH = process.env.API_HASH?.trim();
 
 if (!BOT_TOKEN) {
   console.error("BOT_TOKEN is missing. Copy .env.example to .env and set BOT_TOKEN.");
@@ -68,7 +68,7 @@ function userFavorites(userId) {
 
 async function initResolver() {
   if (!Number.isInteger(API_ID) || API_ID <= 0 || !API_HASH) {
-    resolverStatus = "Не заданы API_ID или API_HASH. Добавь их в переменные окружения Render.";
+    resolverStatus = "Не заданы или некорректны API_ID/API_HASH. В Render → Environment проверь, что API_ID — числовой ID приложения, а API_HASH — соответствующий hash с my.telegram.org/apps. Значения не отправляй в чат.";
     console.error("MTProto lookup disabled: set API_ID and API_HASH to enable it.");
     return;
   }
@@ -86,7 +86,7 @@ async function initResolver() {
     console.log("MTProto username lookup is ready.");
   } catch (error) {
     resolverClient = null;
-    resolverStatus = "Не удалось подключиться к Telegram: " + error.message;
+    resolverStatus = "Ошибка подключения MTProto: " + (error?.errorMessage || error?.message || String(error)) + ". Проверь API_ID/API_HASH и сетевое подключение Render к Telegram.";
     console.error("MTProto lookup could not start:", error);
   }
 }
@@ -284,7 +284,7 @@ async function showAvailableMarket(ctx, mode) {
   }
 
   if (!resolverClient) {
-    await ctx.reply("Проверка Telegram сейчас недоступна. Не буду показывать непроверенные имена. Попробуй позже.", mainKeyboard());
+    await ctx.reply("Проверка Telegram сейчас недоступна.\\n\\nПричина: " + resolverStatus + "\\n\\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
     return;
   }
 
@@ -470,7 +470,7 @@ bot.command("menu", (ctx) => ctx.reply("Главное меню:", mainKeyboard(
 bot.command("status", (ctx) => ctx.reply(
   "🛠 СТАТУС ПРОВЕРКИ USERNAME\n\n" + resolverStatus +
   (resolverClient ? "\n\nМожно запускать поиск." : "\n\nПоиск свободных имён не заработает, пока MTProto не подключится.") +
-  "\n\nЕсли здесь указана ошибка, проверь API_ID и API_HASH в Render → Environment. Не отправляй эти значения в чат.",
+  "\n\nЕсли проверка недоступна, отправь сюда текст этого статуса (без секретов). Проверь API_ID и API_HASH в Render → Environment. Не отправляй сами значения в чат.",
   mainKeyboard()
 ));
 
@@ -502,7 +502,7 @@ async function showInstantGenerated(ctx) {
   ];
   const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))].slice(0, 40);
   if (!resolverClient) {
-    await ctx.reply("Сейчас не подключена проверка Telegram, поэтому я не буду показывать непроверенные имена. Попробуй позже.", mainKeyboard());
+    await ctx.reply("Проверка Telegram сейчас недоступна.\\n\\nПричина: " + resolverStatus + "\\n\\nИсправь настройки по команде /status. Не отправляй токены и API_HASH в чат.", mainKeyboard());
     return;
   }
   const available = [];

@@ -127,8 +127,86 @@ async function checkUsername(username) {
 function mainKeyboard() {
   return Markup.inlineKeyboard([
     [Markup.button.callback("🔍 Поиск", "menu_search"), Markup.button.callback("✨ Генератор", "menu_generate")],
+    [Markup.button.callback("💎 Дорогие", "market_expensive"), Markup.button.callback("📈 Перспективные", "market_promising")],
     [Markup.button.callback("⭐ Избранное", "menu_favorites"), Markup.button.callback("ℹ️ Помощь", "menu_help")]
   ]);
+}
+
+async function fetchMarketUsernames(sort = "price_desc") {
+  const response = await fetch("https://app.apiton.org/v2.Catalog/List", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      kind: "username",
+      statuses: ["auction", "sale"],
+      sort,
+      limit: 30
+    }),
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error("Market API HTTP " + response.status);
+  const payload = await response.json();
+  const items = Array.isArray(payload.items) ? payload.items : [];
+  return items.filter((item) =>
+    item && typeof item.name === "string" &&
+    Number.isFinite(Number(item.price)) && Number(item.price) > 0
+  );
+}
+
+function marketPrice(item) {
+  const amount = Number(item.price);
+  const currency = item.price_currency || item.currency || "TON";
+  return amount.toLocaleString("en-US", { maximumFractionDigits: 4 }) + " " + currency;
+}
+
+function marketItemUrl(item) {
+  return "https://fragment.com/username/" + encodeURIComponent(item.name);
+}
+
+function marketScore(item) {
+  const name = String(item.name || "").toLowerCase();
+  let score = 4;
+  if (name.length <= 4) score += 3;
+  else if (name.length <= 6) score += 2;
+  else if (name.length <= 8) score += 1;
+  if (/^[a-z]+$/.test(name)) score += 1;
+  if (!/[0-9_]/.test(name)) score += 1;
+  if (/(xo|ai|tv|io|fx|hq)$/.test(name)) score += 0.5;
+  return Math.min(10, Math.round(score * 10) / 10);
+}
+
+async function showMarket(ctx, mode) {
+  await ctx.answerCbQuery("Получаю актуальные данные о ценах...");
+  try {
+    const items = await fetchMarketUsernames("price_desc");
+    const selected = mode === "expensive"
+      ? items.sort((a, b) => Number(b.price) - Number(a.price)).slice(0, 12)
+      : items.sort((a, b) => marketScore(b) - marketScore(a) || Number(b.price) - Number(a.price)).slice(0, 12);
+
+    if (!selected.length) {
+      await ctx.reply("На маркетплейсе сейчас не удалось получить активные предложения с подтверждённой ценой. Попробуй позже.", mainKeyboard());
+      return;
+    }
+
+    const heading = mode === "expensive" ? "💎 Самые дорогие username на рынке" : "📈 Перспективные username с активными предложениями";
+    const lines = selected.map((item, index) => {
+      const status = item.status === "auction" ? "Аукцион" : "Продажа";
+      const priceLabel = item.status === "auction" && item.min_bid
+        ? "Текущая цена: " + marketPrice(item) + " · следующий минимум: " + Number(item.min_bid).toLocaleString("en-US", { maximumFractionDigits: 4 }) + " TON"
+        : "Цена предложения: " + marketPrice(item);
+      const score = mode === "promising" ? "\\nОценка привлекательности: " + marketScore(item) + "/10" : "";
+      return (index + 1) + ". @" + item.name + "\\n" + priceLabel + "\\nСтатус: " + status + score + "\\n" + marketItemUrl(item);
+    });
+
+    await ctx.reply(
+      heading + "\\n\\n" + lines.join("\\n\\n") +
+      "\\n\\nИсточник: каталог TON/Fragment. Цены относятся к текущим предложениям и могут измениться; перед покупкой открой ссылку и проверь сумму и статус.",
+      mainKeyboard()
+    );
+  } catch (error) {
+    console.error("Username market lookup failed:", error.message);
+    await ctx.reply("Не получилось получить рыночные цены прямо сейчас. Я не буду показывать выдуманные суммы. Попробуй ещё раз позже.", mainKeyboard());
+  }
 }
 
 function categoryKeyboard() {
@@ -184,6 +262,9 @@ bot.action("menu_home", async (ctx) => {
   sessions.set(ctx.from.id, {});
   await safeEdit(ctx, "🏠 Главное меню\n\nВыбери действие:", mainKeyboard());
 });
+
+bot.action("market_expensive", (ctx) => showMarket(ctx, "expensive"));
+bot.action("market_promising", (ctx) => showMarket(ctx, "promising"));
 
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();

@@ -253,29 +253,34 @@ function estimateAvailableValue(name, marketItems, sales) {
   return null;
 }
 
-async function showAvailableExpensive(ctx) {
-  await ctx.answerCbQuery("Ищу дорогие по потенциалу свободные имена...");
+async function showAvailableMarket(ctx, mode) {
+  const isExpensive = mode === "expensive";
+  await ctx.answerCbQuery(isExpensive
+    ? "Ищу возможные свободные дорогие имена..."
+    : "Ищу возможные свободные перспективные имена...");
+
   const roots = [
     "nova", "luna", "vibe", "nexo", "zyra", "aero", "mira", "zeno",
     "lyra", "orbi", "kairo", "velox", "pixel", "cosmo", "raven", "astro",
     "echo", "blaze", "nox", "sora", "aura", "onyx", "zen", "lux",
-    "gold", "prime", "royal", "mint", "moon", "star", "fox", "wolf"
+    "gold", "prime", "royal", "mint", "moon", "star", "fox", "wolf",
+    "ace", "club", "rich", "vip", "boss", "king", "queen", "max"
   ];
   const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))]
-    .sort((a, b) => marketScore(b) - marketScore(a))
-    .slice(0, 80);
+    .sort((a, b) => marketScore({ name: b }) - marketScore({ name: a }))
+    .slice(0, 100);
 
   if (!resolverClient) {
-    await ctx.reply("Проверка занятости Telegram сейчас недоступна. Не буду выдавать непроверенные имена за свободные.", mainKeyboard());
+    await ctx.reply("Проверка занятости Telegram сейчас недоступна. Не буду показывать непроверенные имена.", mainKeyboard());
     return;
   }
 
-  const statusMessage = await ctx.reply("⏳ Проверяю до 80 коротких и привлекательных вариантов через Telegram...");
+  const statusMessage = await ctx.reply("⏳ Проверяю варианты через Telegram. Занятые и непроверенные имена будут исключены...");
   const available = [];
   for (const name of candidates) {
     const result = await checkUsername(name);
     if (result.status === "unoccupied") available.push(name);
-    if (available.length >= 12) break;
+    if (available.length >= 15) break;
     await new Promise((resolve) => setTimeout(resolve, 350));
   }
 
@@ -296,21 +301,36 @@ async function showAvailableExpensive(ctx) {
     console.warn("Could not load market benchmarks:", error.message);
   }
 
-  const lines = available.map((name, index) => {
-    const estimate = estimateAvailableValue(name, marketItems, sales);
-    const price = estimate
-      ? "Ориентир: " + marketPrice(estimate.low) + " – " + marketPrice(estimate.high) +
-        "\nОснова: " + estimate.basis
-      : "Ориентировочная цена: нет достаточных рыночных данных";
-    return (index + 1) + ". @" + name +
-      "\nОценка привлекательности: " + marketScore({ name }) + "/10" +
-      "\n" + price +
-      "\nhttps://fragment.com/username/" + encodeURIComponent(name);
+  const ranked = available.map((name) => ({
+    name,
+    score: marketScore({ name }),
+    estimate: estimateAvailableValue(name, marketItems, sales)
+  }));
+
+  ranked.sort((a, b) => {
+    if (isExpensive) {
+      return (b.estimate?.high ?? 0) - (a.estimate?.high ?? 0) || b.score - a.score;
+    }
+    return b.score - a.score || (b.estimate?.high ?? 0) - (a.estimate?.high ?? 0);
   });
 
+  const lines = ranked.map((item, index) => {
+    const price = item.estimate
+      ? "Ориентир: " + marketPrice(item.estimate.low) + " – " + marketPrice(item.estimate.high) +
+        "\nОснова: " + item.estimate.basis
+      : "Ориентировочная цена: нет достаточных рыночных данных";
+    return (index + 1) + ". @" + item.name +
+      "\nОценка привлекательности: " + item.score + "/10" +
+      "\n" + price +
+      "\nhttps://fragment.com/username/" + encodeURIComponent(item.name);
+  });
+
+  const heading = isExpensive
+    ? "💎 Возможные свободные username с наибольшим ценовым ориентиром"
+    : "📈 Возможные свободные перспективные username";
   await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined,
-    "💎 Возможные свободные username с высоким потенциалом\n\n" + lines.join("\n\n") +
-    "\n\nTelegram не определил эти имена как занятые на момент проверки. Это не гарантия, что их можно закрепить. Оценка цены приблизительная: она основана на продажах или объявлениях имён той же длины и не является реальной ценой предложения для этого username.",
+    heading + "\n\n" + lines.join("\n\n") +
+    "\n\nЗанятые, недопустимые и непроверенные имена не показываются. Telegram не определил эти имена как занятые на момент проверки, но это не гарантия возможности закрепления. Цена — только ориентир по похожим объявлениям или продажам, не подтверждённая стоимость конкретного username.",
     mainKeyboard());
 }
 
@@ -408,8 +428,8 @@ bot.action("menu_home", async (ctx) => {
   await safeEdit(ctx, "🏠 Главное меню\n\nВыбери действие:", mainKeyboard());
 });
 
-bot.action("market_expensive", (ctx) => showAvailableExpensive(ctx));
-bot.action("market_promising", (ctx) => showMarket(ctx, "promising"));
+bot.action("market_expensive", (ctx) => showAvailableMarket(ctx, "expensive"));
+bot.action("market_promising", (ctx) => showAvailableMarket(ctx, "promising"));
 
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();

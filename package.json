@@ -1,16 +1,18 @@
 {
   "name": "username-hunter-bot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Telegram username idea generator with categories, styles and favorites",
+  "description": "Telegram username idea generator and availability probe",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
+    "@mtcute/node": "^0.32.9",
     "dotenv": "^16.4.7",
     "telegraf": "^4.16.3"
   }

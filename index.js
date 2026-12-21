@@ -136,11 +136,16 @@ async function checkUsername(username) {
 
 function mainKeyboard() {
   return Markup.inlineKeyboard([
-    [Markup.button.callback("🔎 Найти свободный", "menu_search")],
-    [Markup.button.callback("✨ Придумать username", "menu_generate")],
-    [Markup.button.callback("💎 Дорогие · свободные", "market_expensive")],
-    [Markup.button.callback("📈 Перспективные · свободные", "market_promising")],
-    [Markup.button.callback("⭐ Избранное", "menu_favorites"), Markup.button.callback("❔ Как пользоваться", "menu_help")]
+    [Markup.button.callback("🔎 Поиск username", "menu_search")]
+  ]);
+}
+
+function searchCriteriaKeyboard() {
+  return Markup.inlineKeyboard([
+    [Markup.button.callback("🌸 Красивые", "search_beautiful")],
+    [Markup.button.callback("💎 Дорогостоящие", "search_expensive")],
+    [Markup.button.callback("🦄 Редкие", "search_rare")],
+    [Markup.button.callback("🏠 Главное меню", "menu_home")]
   ]);
 }
 
@@ -267,11 +272,20 @@ function estimateAvailableValue(name, marketItems, sales) {
 
 async function showAvailableMarket(ctx, mode) {
   const isExpensive = mode === "expensive";
-  const isButton = Boolean(ctx.update?.callback_query);
-  if (isButton) {
-    await ctx.answerCbQuery(isExpensive
-      ? "Ищу возможные свободные дорогие имена..."
-      : "Ищу возможные свободные перспективные имена...");
+  const style = mode === "beautiful" ? "aesthetic" : mode === "rare" ? "rare" : "all";
+  const heading = mode === "beautiful"
+    ? "🌸 Красивые возможные свободные username"
+    : isExpensive
+      ? "💎 Возможные свободные username с ценовым потенциалом"
+      : "🦄 Редкие возможные свободные username";
+
+  if (ctx.update?.callback_query) {
+    await ctx.answerCbQuery("Ищу и проверяю username...");
+  }
+
+  if (!resolverClient) {
+    await ctx.reply("Проверка Telegram сейчас недоступна. Не буду показывать непроверенные имена. Попробуй позже.", mainKeyboard());
+    return;
   }
 
   const roots = [
@@ -279,76 +293,88 @@ async function showAvailableMarket(ctx, mode) {
     "lyra", "orbi", "kairo", "velox", "pixel", "cosmo", "raven", "astro",
     "echo", "blaze", "nox", "sora", "aura", "onyx", "zen", "lux",
     "gold", "prime", "royal", "mint", "moon", "star", "fox", "wolf",
-    "ace", "club", "rich", "vip", "boss", "king", "queen", "max"
+    "ace", "club", "rich", "vip", "boss", "king", "queen", "max",
+    "cloud", "flora", "bella", "dream", "glow", "silk", "pearl", "mist",
+    "void", "vanta", "orbit", "nexus", "myth", "lilac", "ivory", "velvet"
   ];
-  const candidates = [...new Set(roots.flatMap((root) => generate(root, "all", "account")))]
-    .sort((a, b) => marketScore({ name: b }) - marketScore({ name: a }))
-    .slice(0, 100);
-
-  if (!resolverClient) {
-    await ctx.reply("Проверка занятости Telegram сейчас недоступна. Не буду показывать непроверенные имена.", mainKeyboard());
-    return;
-  }
+  const candidates = [...new Set(roots.flatMap((root) => generate(root, style, "account")))]
+    .sort((a, b) => {
+      if (mode === "beautiful") {
+        const beauty = (name) => (/^[a-z]+$/.test(name) ? 2 : 0) + (name.length <= 9 ? 2 : 0) + (!/[0-9_]/.test(name) ? 2 : 0);
+        return beauty(b) - beauty(a);
+      }
+      if (mode === "rare") {
+        const rarity = (name) => (name.length <= 8 ? 2 : 0) + (/(x|z|v|q)/.test(name) ? 2 : 0) + (!/[0-9_]/.test(name) ? 1 : 0);
+        return rarity(b) - rarity(a);
+      }
+      return marketScore({ name: b }) - marketScore({ name: a });
+    })
+    .slice(0, 240);
 
   const available = [];
+  let limited = false;
   for (const name of candidates) {
     const result = await checkUsername(name);
     if (result.status === "unoccupied") available.push(name);
-    if (result.status === "limited") break;
-    if (available.length >= 15) break;
-    await new Promise((resolve) => setTimeout(resolve, 650));
+    if (result.status === "limited") {
+      limited = true;
+      break;
+    }
+    if (available.length >= 10) break;
+    await new Promise((resolve) => setTimeout(resolve, 300));
   }
 
-  if (!available.length) {
-    const wasLimited = candidates.some((name) => usernameCheckCache.get(name)?.result.status === "limited");
-    await ctx.reply(wasLimited
-      ? "⏳ Telegram временно ограничил проверки. Попробуй немного позже."
-      : "Не нашёл свободных вариантов среди проверенных имён. Попробуй ещё раз.", mainKeyboard());
+  if (available.length < 5) {
+    await ctx.reply(
+      limited
+        ? "⏳ Telegram временно ограничил проверки. Нашлось " + available.length + " возможных свободных имён. Попробуй немного позже — тогда продолжим поиск."
+        : available.length
+          ? "Нашлось только " + available.length + " возможных свободных username. Не буду добавлять занятые или непроверенные имена. Попробуй запустить поиск ещё раз."
+          : "Пока не удалось найти свободные варианты. Попробуй ещё раз немного позже.",
+      mainKeyboard()
+    );
     return;
   }
 
   let marketItems = [];
   let sales = [];
-  try {
-    [marketItems, sales] = await Promise.all([
-      fetchMarketUsernames("price_desc"),
-      fetchRecentUsernameSales()
-    ]);
-  } catch (error) {
-    console.warn("Could not load market benchmarks:", error.message);
+  if (isExpensive) {
+    try {
+      [marketItems, sales] = await Promise.all([
+        fetchMarketUsernames("price_desc"),
+        fetchRecentUsernameSales()
+      ]);
+    } catch (error) {
+      console.warn("Could not load market benchmarks:", error.message);
+    }
   }
 
   const ranked = available.map((name) => ({
     name,
     score: marketScore({ name }),
-    estimate: estimateAvailableValue(name, marketItems, sales)
+    estimate: isExpensive ? estimateAvailableValue(name, marketItems, sales) : null
   }));
 
-  ranked.sort((a, b) => {
-    if (isExpensive) {
-      return (b.estimate?.high ?? 0) - (a.estimate?.high ?? 0) || b.score - a.score;
-    }
-    return b.score - a.score || (b.estimate?.high ?? 0) - (a.estimate?.high ?? 0);
-  });
+  if (isExpensive) {
+    ranked.sort((a, b) => (b.estimate?.high ?? 0) - (a.estimate?.high ?? 0) || b.score - a.score);
+  }
 
   const lines = ranked.map((item, index) => {
-    const price = item.estimate
-      ? "Ориентир: " + marketPrice(item.estimate.low) + " – " + marketPrice(item.estimate.high) +
-        "\nОснова: " + item.estimate.basis
-      : "Ориентировочная цена: нет достаточных рыночных данных";
-    return (index + 1) + ". @" + item.name +
-      "\nОценка привлекательности: " + item.score + "/10" +
-      "\n" + price +
-      "\nhttps://fragment.com/username/" + encodeURIComponent(item.name);
+    const details = isExpensive
+      ? item.estimate
+        ? "\\nОриентир: " + marketPrice(item.estimate.low) + " – " + marketPrice(item.estimate.high) +
+          "\\nОснова: " + item.estimate.basis
+        : "\\nОценка цены: недостаточно рыночных данных"
+      : mode === "rare"
+        ? "\\nКритерий: необычное сочетание букв"
+        : "\\nКритерий: визуально приятное написание";
+    return (index + 1) + ". @" + item.name + details;
   });
 
-  const heading = isExpensive
-    ? "💎 Возможные свободные username с наибольшим ценовым ориентиром"
-    : "📈 Возможные свободные перспективные username";
   await ctx.reply(
-    heading + "\n\n" + lines.join("\n\n") +
-    "\n\nЗанятые, недопустимые и непроверенные имена не показываются. Telegram не определил эти имена как занятые на момент проверки, но это не гарантия возможности закрепления. Цена — только ориентир по похожим объявлениям или продажам, не подтверждённая стоимость конкретного username.",
-    mainKeyboard()
+    heading + "\\n\\n" + lines.join("\\n\\n") +
+    "\\n\\nНайдено не менее пяти имён, которые Telegram не определил как занятые на момент проверки. Это предварительная проверка, а не гарантия, что Telegram позволит закрепить username. Оценка цены — ориентир по похожим рыночным данным, а не гарантированная стоимость.",
+    resultKeyboard(ranked.map((item) => item.name))
   );
 }
 
@@ -455,13 +481,17 @@ bot.action("menu_home", async (ctx) => {
 });
 
 bot.action("market_expensive", (ctx) => showAvailableMarket(ctx, "expensive"));
-bot.action("market_promising", (ctx) => showAvailableMarket(ctx, "promising"));
+bot.action("market_promising", (ctx) => showAvailableMarket(ctx, "rare"));
 
 bot.action("menu_search", async (ctx) => {
   await ctx.answerCbQuery();
-  sessions.set(ctx.from.id, { mode: "choose_category", flow: "search" });
-  await safeEdit(ctx, "🔎 НАЙТИ СВОБОДНЫЙ USERNAME\n\nСначала выбери, для чего нужно имя:", categoryKeyboard());
+  sessions.set(ctx.from.id, { mode: "choose_criteria" });
+  await safeEdit(ctx, "🔎 ПОИСК USERNAME\n\nВыбери, какие имена искать. Поиск начнётся сразу после нажатия:", searchCriteriaKeyboard());
 });
+
+bot.action("search_beautiful", (ctx) => showAvailableMarket(ctx, "beautiful"));
+bot.action("search_expensive", (ctx) => showAvailableMarket(ctx, "expensive"));
+bot.action("search_rare", (ctx) => showAvailableMarket(ctx, "rare"));
 
 async function showInstantGenerated(ctx) {
   const roots = [

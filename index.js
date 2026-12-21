@@ -34,6 +34,8 @@ const STYLES = {
 
 let favorites = {};
 let resolverClient = null;
+let resolverStatus = "Проверка ещё не запускалась.";
+const usernameCheckCache = new Map();
 
 async function loadFavorites() {
   await fs.mkdir(DATA_DIR, { recursive: true });
@@ -66,7 +68,8 @@ function userFavorites(userId) {
 
 async function initResolver() {
   if (!Number.isInteger(API_ID) || API_ID <= 0 || !API_HASH) {
-    console.log("MTProto lookup disabled: set API_ID and API_HASH to enable it.");
+    resolverStatus = "Не заданы API_ID или API_HASH. Добавь их в переменные окружения Render.";
+    console.error("MTProto lookup disabled: set API_ID and API_HASH to enable it.");
     return;
   }
 
@@ -79,10 +82,12 @@ async function initResolver() {
       disableUpdates: true
     });
     await resolverClient.start({ botToken: BOT_TOKEN });
+    resolverStatus = "Подключение к Telegram через MTProto активно.";
     console.log("MTProto username lookup is ready.");
   } catch (error) {
     resolverClient = null;
-    console.error("MTProto lookup could not start:", error.message);
+    resolverStatus = "Не удалось подключиться к Telegram: " + error.message;
+    console.error("MTProto lookup could not start:", error);
   }
 }
 
@@ -91,7 +96,10 @@ function rpcErrorText(error) {
 }
 
 async function checkUsername(username) {
-  if (!resolverClient) return { status: "unknown", label: "не удалось проверить" };
+  if (!resolverClient) return { status: "unknown", label: "не удалось проверить", detail: resolverStatus };
+  const normalized = String(username || "").replace(/^@/, "").toLowerCase();
+  const cached = usernameCheckCache.get(normalized);
+  if (cached && Date.now() - cached.checkedAt < 5 * 60 * 1000) return cached.result;
 
   try {
     const result = await resolverClient.call({
@@ -101,26 +109,28 @@ async function checkUsername(username) {
 
     if (result?._ === "rpc_error") {
       const errorText = rpcErrorText(result);
-      if (errorText.includes("USERNAME_NOT_OCCUPIED")) {
-        return { status: "unoccupied", label: "не занят · возможно свободен" };
-      }
-      if (errorText.includes("USERNAME_INVALID")) {
-        return { status: "invalid", label: "недопустимое имя" };
-      }
-      return { status: "unknown", label: "не удалось проверить" };
+      let checked;
+      if (errorText.includes("USERNAME_NOT_OCCUPIED")) checked = { status: "unoccupied", label: "не занят · возможно свободен" };
+      else if (errorText.includes("USERNAME_INVALID")) checked = { status: "invalid", label: "недопустимое имя" };
+      else if (/FLOOD_WAIT|SLOWMODE_WAIT|TOO_MANY_REQUESTS/.test(errorText)) checked = { status: "limited", label: "Telegram временно ограничил проверки", detail: errorText };
+      else checked = { status: "unknown", label: "не удалось проверить", detail: errorText };
+      usernameCheckCache.set(normalized, { result: checked, checkedAt: Date.now() });
+      return checked;
     }
 
-    return { status: "occupied", label: "занят" };
+    const checked = { status: "occupied", label: "занят" };
+    usernameCheckCache.set(normalized, { result: checked, checkedAt: Date.now() });
+    return checked;
   } catch (error) {
     const errorText = rpcErrorText(error);
-    if (errorText.includes("USERNAME_NOT_OCCUPIED")) {
-      return { status: "unoccupied", label: "не занят · возможно свободен" };
-    }
-    if (errorText.includes("USERNAME_INVALID")) {
-      return { status: "invalid", label: "недопустимое имя" };
-    }
-    console.warn("Username check failed:", username, error.message);
-    return { status: "unknown", label: "не удалось проверить" };
+    let checked;
+    if (errorText.includes("USERNAME_NOT_OCCUPIED")) checked = { status: "unoccupied", label: "не занят · возможно свободен" };
+    else if (errorText.includes("USERNAME_INVALID")) checked = { status: "invalid", label: "недопустимое имя" };
+    else if (/FLOOD_WAIT|SLOWMODE_WAIT|TOO_MANY_REQUESTS/.test(errorText)) checked = { status: "limited", label: "Telegram временно ограничил проверки", detail: errorText };
+    else checked = { status: "unknown", label: "не удалось проверить", detail: errorText };
+    if (checked.status !== "unknown") usernameCheckCache.set(normalized, { result: checked, checkedAt: Date.now() });
+    if (checked.status === "unknown") console.warn("Username check failed:", username, error);
+    return checked;
   }
 }
 
@@ -282,8 +292,9 @@ async function showAvailableMarket(ctx, mode) {
   for (const name of candidates) {
     const result = await checkUsername(name);
     if (result.status === "unoccupied") available.push(name);
+    if (result.status === "limited") break;
     if (available.length >= 15) break;
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    await new Promise((resolve) => setTimeout(resolve, 650));
   }
 
   if (!available.length) {
@@ -425,6 +436,13 @@ bot.start(async (ctx) => {
 
 bot.command("menu", (ctx) => ctx.reply("Главное меню:", mainKeyboard()));
 
+bot.command("status", (ctx) => ctx.reply(
+  "🛠 СТАТУС ПРОВЕРКИ USERNAME\\n\\n" + resolverStatus +
+  (resolverClient ? "\\n\\nМожно запускать поиск." : "\\n\\nПоиск свободных имён не заработает, пока MTProto не подключится.") +
+  "\\n\\nЕсли здесь указана ошибка, проверь API_ID и API_HASH в Render → Environment. Не отправляй эти значения в чат.",
+  mainKeyboard()
+));
+
 bot.action("menu_home", async (ctx) => {
   await ctx.answerCbQuery();
   sessions.set(ctx.from.id, {});
@@ -504,8 +522,10 @@ bot.action("random_names", async (ctx) => {
     const statusMessage = await ctx.reply("⏳ Проверяю случайные варианты через Telegram...");
     const checked = [];
     for (const name of candidates) {
-      checked.push({ name, result: await checkUsername(name) });
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      const result = await checkUsername(name);
+      checked.push({ name, result });
+      if (result.status === "limited") break;
+      await new Promise((resolve) => setTimeout(resolve, 650));
     }
     const available = checked
       .filter(({ result }) => result.status === "unoccupied")
@@ -537,8 +557,10 @@ bot.action("random_names", async (ctx) => {
 
   const checked = [];
   for (const name of candidates) {
-    checked.push({ name, result: await checkUsername(name) });
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    const result = await checkUsername(name);
+    checked.push({ name, result });
+    if (result.status === "limited") break;
+    await new Promise((resolve) => setTimeout(resolve, 650));
   }
   const available = checked
     .filter(({ result }) => result.status === "unoccupied")
@@ -643,8 +665,10 @@ bot.on("text", async (ctx) => {
     const statusMessage = await ctx.reply("⏳ Проверяю варианты через Telegram...");
     const checked = [];
     for (const name of names) {
-      checked.push({ name, result: await checkUsername(name) });
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      const result = await checkUsername(name);
+      checked.push({ name, result });
+      if (result.status === "limited") break;
+      await new Promise((resolve) => setTimeout(resolve, 650));
     }
 
     // Show only usernames Telegram reports as not occupied.
@@ -653,9 +677,12 @@ bot.on("text", async (ctx) => {
       .map(({ name }) => name);
 
     if (!available.length) {
-      const message = resolverClient
-        ? "🔍 Не удалось найти свободные username среди этих вариантов. Попробуй другое слово или стиль."
-        : "🔍 Не удалось проверить username: проверка Telegram сейчас недоступна. Попробуй позже.";
+      const wasLimited = checked.some(({ result }) => result.status === "limited");
+      const message = wasLimited
+        ? "⏳ Telegram временно ограничил частые проверки. Подожди немного и запусти поиск снова."
+        : resolverClient
+          ? "🔍 Среди проверенных вариантов свободных имён не нашлось. Попробуй другое слово или стиль."
+          : "🔍 Не удалось проверить username: " + resolverStatus;
       await ctx.telegram.editMessageText(
         ctx.chat.id,
         statusMessage.message_id,
@@ -686,8 +713,10 @@ bot.on("text", async (ctx) => {
 
   const generatedChecks = [];
   for (const name of names) {
-    generatedChecks.push({ name, result: await checkUsername(name) });
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    const result = await checkUsername(name);
+    generatedChecks.push({ name, result });
+    if (result.status === "limited") break;
+    await new Promise((resolve) => setTimeout(resolve, 650));
   }
   const availableGenerated = generatedChecks
     .filter(({ result }) => result.status === "unoccupied")
@@ -695,9 +724,11 @@ bot.on("text", async (ctx) => {
 
   if (!availableGenerated.length) {
     await ctx.reply(
-      resolverClient
-        ? "✨ Среди сгенерированных вариантов не нашлось свободных username. Попробуй другое слово или стиль."
-        : "✨ Проверка Telegram недоступна, поэтому не буду показывать непроверенные варианты. Попробуй позже."
+      generatedChecks.some(({ result }) => result.status === "limited")
+        ? "⏳ Telegram временно ограничил частые проверки. Подожди немного и попробуй снова."
+        : resolverClient
+          ? "✨ Среди проверенных вариантов свободных username не нашлось. Попробуй другое слово или стиль."
+          : "✨ Проверка Telegram недоступна: " + resolverStatus
     );
     return;
   }

@@ -345,7 +345,7 @@ async function shutdown(signal) {
   } catch {}
   if (resolverClient) {
     try {
-      await resolverClient.close();
+      await resolverClient.destroy();
     } catch (error) {
       console.error("MTProto shutdown error:", error.message);
     }

@@ -40,7 +40,7 @@ let resolverCooldownUntil = 0;
 let lastUsernameCheckAt = 0;
 
 function telegramLimitedResult(errorText) {
-  const match = String(errorText).match(/FLOOD_WAIT[_ ](\\d+)/i);
+  const match = String(errorText).match(/FLOOD_WAIT[_ ](\d+)/i);
   const seconds = match ? Number(match[1]) : 60;
   resolverCooldownUntil = Math.max(resolverCooldownUntil, Date.now() + seconds * 1000);
   return {
@@ -101,7 +101,7 @@ async function initResolver() {
   } catch (error) {
     resolverClient = null;
     const errorText = String(error?.errorMessage || error?.message || error || "");
-    const floodWait = errorText.match(/FLOOD_WAIT[_ ](\\d+)/i);
+    const floodWait = errorText.match(/FLOOD_WAIT[_ ](\d+)/i);
     if (floodWait) {
       const seconds = Number(floodWait[1]);
       const minutes = Math.ceil(seconds / 60);
